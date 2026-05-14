@@ -111,7 +111,6 @@ struct Args {
     std::string arg1;
     std::string arg2;
     std::string models_dir;
-    std::string rag_index;
     int gpu_layers = 99;
     int ctx_size = 4096;
     std::string engine_override;  // "metalrt" or "llamacpp" — set when command is an engine name
@@ -134,7 +133,6 @@ inline Args parse_args(int argc, char** argv) {
         if (a == "--models" && i + 1 < argc)     { args.models_dir = argv[++i]; continue; }
         if (a == "--gpu-layers" && i + 1 < argc)  { args.gpu_layers = std::atoi(argv[++i]); continue; }
         if (a == "--ctx-size" && i + 1 < argc)     { args.ctx_size = std::atoi(argv[++i]); continue; }
-        if (a == "--rag" && i + 1 < argc)          { args.rag_index = argv[++i]; continue; }
         if (a == "--no-speak")                     { args.no_speak = true; continue; }
         if (a == "--verbose" || a == "-v")         { args.verbose = true; continue; }
         if (a == "--help" || a == "-h")            { args.help = true; continue; }
@@ -287,26 +285,6 @@ inline std::string sanitize_path(const std::string& raw) {
         return best_match;
     }
     return cleaned;
-}
-
-// Ensure embedding model exists, download if not. Returns true on success.
-inline bool ensure_embedding_model(const std::string& models_dir) {
-    std::string emb_path = models_dir + "/snowflake-arctic-embed-s-q8_0.gguf";
-    struct stat emb_st;
-    if (stat(emb_path.c_str(), &emb_st) == 0 && emb_st.st_size >= 1000)
-        return true;
-    fprintf(stderr, "  %sEmbedding model not found. Downloading (~35MB)...%s\n",
-            color::dim, color::reset);
-    fflush(stderr);
-    std::string dl = "curl -L -# -o '" + emb_path + "' "
-        "'https://huggingface.co/ChristianAzinn/snowflake-arctic-embed-s-gguf"
-        "/resolve/main/snowflake-arctic-embed-s-Q8_0.GGUF'";
-    if (system(dl.c_str()) != 0) {
-        fprintf(stderr, "  %s%sDownload failed.%s\n", color::bold, color::red, color::reset);
-        return false;
-    }
-    fprintf(stderr, "  %s%sEmbedding model ready.%s\n", color::bold, color::green, color::reset);
-    return true;
 }
 
 // Create and init engine with standard error handling. Returns nullptr on failure.

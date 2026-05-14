@@ -710,7 +710,6 @@ inline int cmd_info() {
         "  %sTTS:%s          %s\n"
         "  %sVAD:%s          Silero VAD\n"
         "  %sActions:%s      %d macOS actions\n"
-        "  %sRAG:%s          USearch HNSW + BM25 hybrid retrieval\n"
         "  %sOn-device:%s    100%% local, zero cloud dependency\n"
         "  %sModels:%s       %s%s%s (%s)\n\n",
         color::bold, color::orange, color::reset,
@@ -722,7 +721,6 @@ inline int cmd_info() {
         color::bold, color::reset, tts_info.c_str(),
         color::bold, color::reset,
         color::bold, color::reset, registry.num_actions(),
-        color::bold, color::reset,
         color::bold, color::reset,
         color::bold, color::reset,
         has_models ? color::green : color::red,

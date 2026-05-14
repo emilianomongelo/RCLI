@@ -63,16 +63,6 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/deps/sherpa-onnx/cmak
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/deps/sherpa-onnx)
 add_subdirectory(deps/sherpa-onnx ${CMAKE_BINARY_DIR}/sherpa-onnx EXCLUDE_FROM_ALL)
 
-# --- USearch v2.16.5 (header-only HNSW vector index for RAG) ---
-include(FetchContent)
-FetchContent_Declare(
-    usearch
-    GIT_REPOSITORY https://github.com/unum-cloud/usearch.git
-    GIT_TAG        v2.16.5
-    GIT_SHALLOW    TRUE
-)
-FetchContent_MakeAvailable(usearch)
-
 # --- FTXUI v5.0.0 (Terminal UI library for interactive dashboard) ---
 FetchContent_Declare(
     ftxui
@@ -112,14 +102,6 @@ add_library(rcli STATIC
     src/pipeline/sentence_detector.cpp
     src/tools/tool_engine.cpp
 
-    # --- RAG retrieval engine ---
-    src/engines/embedding_engine.cpp
-    src/rag/vector_index.cpp
-    src/rag/bm25_index.cpp
-    src/rag/hybrid_retriever.cpp
-    src/rag/document_processor.cpp
-    src/rag/index_builder.cpp
-
     # --- RCLI action system + API ---
     src/actions/action_registry.cpp
     src/actions/applescript_executor.cpp
@@ -149,7 +131,6 @@ target_include_directories(rcli PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/deps/llama.cpp/ggml/include
     ${CMAKE_CURRENT_SOURCE_DIR}/deps/llama.cpp/tools/mtmd
     ${CMAKE_CURRENT_SOURCE_DIR}/deps/sherpa-onnx/sherpa-onnx/c-api
-    ${usearch_SOURCE_DIR}/include
 )
 
 target_link_libraries(rcli PUBLIC

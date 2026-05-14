@@ -135,23 +135,6 @@ int rcli_process_wav(RCLIHandle handle,
 // Caller must free() the returned string. Returns NULL if no run completed.
 char* rcli_get_timings(RCLIHandle handle);
 
-// --- RAG ---
-
-// Ingest documents from a directory into the RAG index
-int rcli_rag_ingest(RCLIHandle handle, const char* dir_path);
-
-// Load a previously-built RAG index for querying. Call once at startup.
-// index_path: directory containing the RAG index files.
-// Returns 0 on success, non-zero on failure.
-int rcli_rag_load_index(RCLIHandle handle, const char* index_path);
-
-// Query the RAG system (returns retrieved context + LLM response)
-const char* rcli_rag_query(RCLIHandle handle, const char* query);
-
-// Clear the RAG index from memory (unload retriever + embeddings).
-// After this call, queries go to plain LLM instead of RAG.
-void rcli_rag_clear(RCLIHandle handle);
-
 // --- Actions (macOS) ---
 
 // Execute a named action with JSON arguments

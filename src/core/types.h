@@ -95,40 +95,4 @@ inline int64_t now_us() {
     ).count();
 }
 
-// =============================================================================
-// RAG Types (used by vector_index, bm25_index, hybrid_retriever, etc.)
-// =============================================================================
-
-struct ChunkMeta {
-    uint32_t chunk_id;
-    uint32_t doc_id;
-    uint16_t page_number;
-    uint16_t chunk_index;
-    uint32_t text_offset;
-    uint32_t text_length;
-};
-
-struct RetrievalResult {
-    uint32_t    chunk_id;
-    float       score;
-    float       vector_score;
-    float       bm25_score;
-    std::string_view text;
-    ChunkMeta   meta;
-};
-
-struct RAGConfig {
-    std::string index_path;
-    std::string embedding_model_path;
-    int         embedding_gpu_layers = 99;
-    int         embedding_n_threads  = 2;
-    int         embedding_n_batch    = 512;
-    int         embedding_dim        = 384;
-    int         top_k = 5;
-    int         vector_candidates = 20;
-    int         bm25_candidates = 20;
-    float       rrf_k = 60.0f;
-    size_t      cache_size_mb = 256;
-};
-
 } // namespace rastack

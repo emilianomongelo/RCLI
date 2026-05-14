@@ -205,8 +205,6 @@ public:
         monitor_.stop();
     }
 
-    void set_rag_loaded(bool loaded) { rag_loaded_ = loaded; }
-
     void run() {
         auto screen_obj = ftxui::ScreenInteractive::Fullscreen();
         screen_obj.TrackMouse(false);
@@ -318,43 +316,6 @@ public:
                 return true;
             }
 
-            if (rag_mode_) {
-                if (rag_input_active_) {
-                    if (event == Event::Escape) {
-                        rag_input_active_ = false;
-                        rag_input_path_.clear();
-                        rag_panel_message_.clear();
-                        return true;
-                    }
-                    if (event == Event::Return) {
-                        if (!rag_input_path_.empty()) {
-                            rag_start_ingest(rag_input_path_);
-                            rag_input_active_ = false;
-                        }
-                        return true;
-                    }
-                    if (event == Event::Backspace) {
-                        if (!rag_input_path_.empty()) rag_input_path_.pop_back();
-                        return true;
-                    }
-                    if (event.is_character()) {
-                        rag_input_path_ += event.character();
-                        return true;
-                    }
-                    return true;
-                }
-                if (event == Event::Escape) { rag_mode_ = false; return true; }
-                if (event == Event::ArrowUp) {
-                    if (rag_panel_cursor_ > 0) rag_panel_cursor_--;
-                    return true;
-                }
-                if (event == Event::ArrowDown) {
-                    if (rag_panel_cursor_ < (int)rag_panel_options_.size() - 1) rag_panel_cursor_++;
-                    return true;
-                }
-                if (event == Event::Return) { rag_execute_selected(); return true; }
-                return true;
-            }
             if (cleanup_mode_) {
                 if (event == Event::Escape) { cleanup_mode_ = false; return true; }
                 if (event == Event::ArrowUp) {
@@ -436,7 +397,6 @@ public:
                 if (c == "m" || c == "M") { enter_models_mode(); return true; }
                 if (c == "a" || c == "A") { enter_actions_mode(); return true; }
 
-                if (c == "r" || c == "R") { enter_rag_mode(); return true; }
                 if (c == "d" || c == "D") { close_all_panels(); enter_cleanup_mode(); return true; }
                 if (c == "p" || c == "P") { enter_personality_mode(); return true; }
                 // V key: capture photo from camera and analyze with VLM
@@ -535,7 +495,7 @@ public:
     }
 
 private:
-    std::string format_llm_perf(bool is_rag = false) {
+    std::string format_llm_perf() {
         return "";
     }
 
@@ -590,44 +550,12 @@ private:
             voice_state_ = VoiceState::THINKING;
             screen_->Post(Event::Custom);
 
-            if (rag_loaded_) {
-                // RAG path: retrieve + LLM, then stream TTS
-                fprintf(stderr, "[TRACE] [voice-thread] calling rag_query ...\n");
-                const char* response = rcli_rag_query(engine_, user_text.c_str());
-                fprintf(stderr, "[TRACE] [voice-thread] rag_query returned\n");
-
-                if (response && response[0]) {
-                    std::string perf = format_llm_perf(true);
-                    int pt = 0, cs = 0;
-                    rcli_get_context_info(engine_, &pt, &cs);
-                    if (pt > 0) ctx_prompt_tokens_.store(pt, std::memory_order_relaxed);
-                    if (cs > 0) ctx_size_.store(cs, std::memory_order_relaxed);
-                    add_response(response, perf);
-                    check_context_full();
-                    screen_->Post(Event::Custom);
-
-                    if (!args_.no_speak) {
-                        voice_state_ = VoiceState::SPEAKING;
-                        screen_->Post(Event::Custom);
-                        auto rag_tts_cb = [](const char* event, const char* data, void* ud) {
-                            auto* app = static_cast<TuiApp*>(ud);
-                            std::string ev(event);
-                            if (ev == "first_audio") {
-                                double ttfa = std::stod(data);
-                                app->last_ttfa_ms_.store(ttfa, std::memory_order_relaxed);
-                            }
-                        };
-                        rcli_speak_streaming(engine_, response, rag_tts_cb, this);
-                    }
-                } else {
-                    add_response("(no response)", "");
-                }
-            } else if (args_.no_speak) {
+            if (args_.no_speak) {
                 // No-speak mode: non-streaming
                 fprintf(stderr, "[TRACE] [voice-thread] calling process_command (no-speak) ...\n");
                 const char* response = rcli_process_command(engine_, user_text.c_str());
                 if (response && response[0]) {
-                    std::string perf = format_llm_perf(false);
+                    std::string perf = format_llm_perf();
                     int pt = 0, cs = 0;
                     rcli_get_context_info(engine_, &pt, &cs);
                     if (pt > 0) ctx_prompt_tokens_.store(pt, std::memory_order_relaxed);
@@ -652,7 +580,7 @@ private:
                         app->voice_state_ = VoiceState::SPEAKING;
                         app->screen_->Post(Event::Custom);
                     } else if (ev == "response") {
-                        std::string perf = app->format_llm_perf(false);
+                        std::string perf = app->format_llm_perf();
                         // If first_audio already fired, append TTFA to perf before adding
                         int pt = 0, cs = 0;
                         rcli_get_context_info(app->engine_, &pt, &cs);
@@ -709,8 +637,6 @@ private:
             layout.push_back(build_models_panel_interactive() | flex);
         else if (actions_mode_)
             layout.push_back(build_actions_panel_interactive() | flex);
-        else if (rag_mode_)
-            layout.push_back(build_rag_panel() | flex);
         else
             layout.push_back(chat | flex);
 
@@ -832,10 +758,6 @@ private:
             if (n) tts_name = n;
         }
 
-        auto rag_indicator = rag_loaded_.load()
-            ? hbox({text("RAG: ") | ftxui::bold, text("active") | ftxui::bold | ftxui::color(theme_.success)})
-            : hbox({text("RAG: ") | ftxui::bold, text("off") | dim});
-
         double ttfa = last_ttfa_ms_.load(std::memory_order_relaxed);
 
         std::string engine_label_str = "llama.cpp";
@@ -880,7 +802,7 @@ private:
             stt_label = hbox({text("STT: ") | ftxui::bold, text(stt_name)});
         }
 
-        // Row 1: Model names + Engine + RAG
+        // Row 1: Model names + Engine
         auto row1 = hbox({
             hbox({text("LLM: ") | ftxui::bold, text(llm_name)}) | flex,
             text(" │ "),
@@ -889,8 +811,6 @@ private:
             stt_label | flex,
             text(" │ "),
             hbox({text("TTS: ") | ftxui::bold, text(tts_name)}) | flex,
-            text(" │ "),
-            rag_indicator,
         });
 
         // Row 2: Metrics
@@ -999,15 +919,14 @@ private:
             lines.push_back(text(u8"██╔══██╗██║     ██║     ██║") | ftxui::bold | ftxui::color(theme_.accent) | center);
             lines.push_back(text(u8"██║  ██║╚██████╗███████╗██║") | ftxui::bold | ftxui::color(theme_.accent) | center);
             lines.push_back(text(u8"╚═╝  ╚═╝ ╚═════╝╚══════╝╚═╝") | ftxui::bold | ftxui::color(theme_.accent) | center);
-            lines.push_back(text("On-device voice AI and RAG for macOS") | dim | center);
+            lines.push_back(text("On-device voice AI for macOS") | dim | center);
             lines.push_back(text("Powered by RunAnywhere") | dim | center);
             lines.push_back(text("") | dim);
             lines.push_back(text("  SPACE          Start/stop voice recording") | dim);
             lines.push_back(text("  Type + ENTER   Send a text command or question") | dim);
             lines.push_back(text("  help           Show all commands") | dim);
             lines.push_back(text("") | dim);
-            lines.push_back(
-                text("  RAG: Drag a file or folder here to index it, then ask questions about it.") | ftxui::bold);
+
             lines.push_back(text("") | dim);
             lines.push_back(text("  Try: \"open Safari\"   \"what's the weather?\"   \"set volume to 50\"") | dim);
         } else {
@@ -1082,13 +1001,6 @@ private:
             });
         }
 
-        if (rag_mode_) {
-            return hbox({
-                text(" RAG ") | ftxui::bold | ftxui::color(theme_.accent),
-                filler(),
-                text("[Up/Down] navigate  [Enter] select  [ESC] close ") | dim,
-            });
-        }
         if (personality_mode_) {
             return hbox({
                 text(" Personality ") | ftxui::bold | ftxui::color(theme_.accent),
@@ -1101,7 +1013,7 @@ private:
         int actions_on = engine_ ? rcli_num_actions_enabled(engine_) : 0;
 
         Elements left;
-        left.push_back(text(" Voice AI + RAG") | ftxui::bold);
+        left.push_back(text(" Voice AI") | ftxui::bold);
         left.push_back(text("  \xE2\x80\xA2  ") | dim);
         if (actions_on > 0)
             left.push_back(text("Actions ON (" + std::to_string(actions_on) + ")") |
@@ -1122,7 +1034,6 @@ private:
             right.push_back(text("[S] visual ●  ") | ftxui::color(ftxui::Color::Green));
         else
             right.push_back(text("[S] visual  ") | dim);
-        right.push_back(text("[R] RAG  ") | dim);
         right.push_back(text("[P] personality  ") | dim);
         right.push_back(text("[D] cleanup  ") | dim);
         if (trace_on)
@@ -1254,7 +1165,6 @@ private:
         cleanup_mode_ = false;
         models_mode_ = false;
         actions_mode_ = false;
-        rag_mode_ = false;
         personality_mode_ = false;
     }
 
@@ -2073,164 +1983,6 @@ private:
     }
 
     // ====================================================================
-    // [R] RAG panel — status, clear, ingest
-    // ====================================================================
-
-    void enter_rag_mode() {
-        close_all_panels();
-        rag_panel_cursor_ = 0;
-        rag_panel_options_.clear();
-        rag_input_active_ = false;
-        rag_input_path_.clear();
-
-        rag_panel_options_.push_back({"Ingest Documents (drag file or type path)", "ingest"});
-        rag_panel_options_.push_back({"Clear RAG (unload from memory)", "clear"});
-        rag_panel_options_.push_back({"Delete RAG + On-Disk Index", "delete"});
-
-        if (rag_loaded_.load()) {
-            rag_panel_message_ = "RAG is active — ask questions or ingest more docs.";
-            rag_panel_msg_color_ = theme_.success;
-        } else {
-            rag_panel_message_.clear();
-        }
-        rag_mode_ = true;
-    }
-
-    void rag_execute_selected() {
-        if (rag_panel_cursor_ < 0 ||
-            rag_panel_cursor_ >= (int)rag_panel_options_.size()) return;
-        auto& opt = rag_panel_options_[rag_panel_cursor_];
-
-        if (opt.action == "ingest") {
-            rag_input_active_ = true;
-            rag_input_path_.clear();
-            rag_panel_message_ = "Type/paste a path or drag a file from Finder, then press ENTER.";
-            rag_panel_msg_color_ = theme_.warning;
-        } else if (opt.action == "clear") {
-            if (!rag_loaded_) {
-                rag_panel_message_ = "Nothing to clear — RAG is not active.";
-                rag_panel_msg_color_ = theme_.error;
-                return;
-            }
-            rcli_rag_clear(engine_);
-            rag_loaded_ = false;
-            rag_panel_message_ = "RAG cleared. Back to normal LLM mode.";
-            rag_panel_msg_color_ = theme_.success;
-            add_system_message("RAG cleared. Back to normal LLM mode.");
-        } else if (opt.action == "delete") {
-            if (!rag_loaded_) {
-                rag_panel_message_ = "Nothing to delete — RAG is not active.";
-                rag_panel_msg_color_ = theme_.error;
-                return;
-            }
-            rcli_rag_clear(engine_);
-            rag_loaded_ = false;
-            std::string idx_dir;
-            if (const char* home = getenv("HOME"))
-                idx_dir = std::string(home) + "/Library/RCLI/index";
-            if (!idx_dir.empty()) system(("rm -rf '" + idx_dir + "'").c_str());
-            rag_panel_message_ = "RAG cleared and index deleted from disk.";
-            rag_panel_msg_color_ = theme_.success;
-            add_system_message("RAG cleared and index deleted from disk.");
-        }
-    }
-
-    void rag_start_ingest(const std::string& raw_path) {
-        std::string path = raw_path;
-        while (!path.empty() && (path.back() == ' ' || path.back() == '\n'))
-            path.pop_back();
-        while (!path.empty() && path.front() == ' ')
-            path.erase(path.begin());
-        if (path.empty()) {
-            rag_panel_message_ = "No path provided.";
-            rag_panel_msg_color_ = theme_.error;
-            return;
-        }
-
-        struct stat st;
-        if (stat(path.c_str(), &st) != 0) {
-            rag_panel_message_ = "Path not found: " + path;
-            rag_panel_msg_color_ = theme_.error;
-            return;
-        }
-
-        rag_panel_message_ = "Indexing: " + path + " ...";
-        rag_panel_msg_color_ = theme_.warning;
-        rag_input_path_.clear();
-
-        std::string path_copy = path;
-        add_system_message("Indexing: " + path + " ...");
-        std::thread([this, path_copy]() {
-            int rc = rcli_rag_ingest(engine_, path_copy.c_str());
-            if (rc == 0) {
-                rag_loaded_ = true;
-                rag_panel_message_ = "RAG active! Documents indexed — ask me anything.";
-                rag_panel_msg_color_ = theme_.success;
-                add_system_message("RAG active! Documents indexed — ask me anything about them.");
-            } else {
-                rag_panel_message_ = "Indexing failed for: " + path_copy;
-                rag_panel_msg_color_ = theme_.error;
-                add_system_message("RAG indexing failed for: " + path_copy);
-            }
-            screen_->Post(Event::Custom);
-        }).detach();
-    }
-
-    Element build_rag_panel() {
-        Elements lines;
-        lines.push_back(text("  RAG") |
-            ftxui::bold | ftxui::color(theme_.accent));
-        lines.push_back(text("  Up/Down navigate, ENTER select, ESC close") | dim);
-        lines.push_back(text(""));
-
-        std::string status_str = rag_loaded_.load()
-            ? "Active (documents indexed)" : "Not active";
-        auto status_color = rag_loaded_.load()
-            ? theme_.success : theme_.text_muted;
-        lines.push_back(hbox({
-            text("  Status: ") | ftxui::bold, text(status_str) | ftxui::color(status_color)
-        }));
-        lines.push_back(text(""));
-
-        for (int i = 0; i < (int)rag_panel_options_.size(); i++) {
-            bool sel = (i == rag_panel_cursor_) && !rag_input_active_;
-            std::string prefix = sel ? " > " : "   ";
-            auto& opt = rag_panel_options_[i];
-            bool disabled = !rag_loaded_.load() &&
-                (opt.action == "clear" || opt.action == "delete");
-            auto elem = text(prefix + opt.name);
-            if (disabled)
-                elem = elem | dim | ftxui::color(theme_.text_muted);
-            else if (sel)
-                elem = elem | ftxui::bold | ftxui::color(theme_.text_selected) | focus;
-            else
-                elem = elem | dim;
-            lines.push_back(elem);
-        }
-
-        if (rag_input_active_) {
-            lines.push_back(text(""));
-            lines.push_back(hbox({
-                text("  Path: ") | ftxui::bold | ftxui::color(theme_.warning),
-                text(rag_input_path_ + "_") | ftxui::bold,
-            }));
-            lines.push_back(
-                text("  Drag file from Finder or type path, then ENTER. ESC to cancel.") | dim);
-        }
-
-        if (!rag_panel_message_.empty()) {
-            lines.push_back(text(""));
-            lines.push_back(text("  " + rag_panel_message_) |
-                ftxui::bold | ftxui::color(rag_panel_msg_color_));
-        }
-
-        lines.push_back(text(""));
-        lines.push_back(
-            text("  Tip: You can also drag a file into the main chat to auto-index.") | dim);
-        return vbox(std::move(lines)) | yframe | vscroll_indicator;
-    }
-
-    // ====================================================================
     // process_input
     // ====================================================================
 
@@ -2364,13 +2116,6 @@ private:
             add_system_message("  models           Show active LLM / STT / TTS models");
             add_system_message("  actions          List all available macOS actions");
             add_system_message("  do <action>      Run an action directly (e.g. do open_app Safari)");
-            add_system_message("--- RAG ---");
-            add_system_message("  Drag a file or folder here to auto-index for RAG");
-            add_system_message("  rag ingest <dir> Index documents from a folder");
-            add_system_message("  rag query <text> Ask about your indexed documents");
-            add_system_message("  rag status       Show RAG status");
-            add_system_message("  rag clear        Unload RAG, return to normal LLM");
-            add_system_message("  rag delete       Clear RAG + delete on-disk index");
             add_system_message("--- Shortcuts ---");
             add_system_message("  SPACE  Push-to-talk voice recording");
             add_system_message("  ESC    Stop processing (LLM / TTS / STT)");
@@ -2381,7 +2126,7 @@ private:
             add_system_message("  M      Models (browse / switch / download)");
             add_system_message("  A      Actions (browse / enable / run macOS actions)");
             add_system_message("  P      Personality");
-            add_system_message("  R      RAG panel");
+
             add_system_message("  D      Delete / cleanup models");
             add_system_message("--- Toggles ---");
             add_system_message("  T      Tool call trace (show tool calls & results)");
@@ -2430,111 +2175,6 @@ private:
             return;
         }
 
-        // RAG commands
-        if (cmd == "rag status") {
-            if (rag_loaded_) {
-                add_system_message("RAG: active (index loaded). Ask questions and answers will be grounded in your docs.");
-                add_system_message("Use 'rag clear' or press [R] to unload.");
-            } else {
-                add_system_message("RAG: not loaded. Drag a file/folder here or use 'rag ingest <dir>'.");
-            }
-            return;
-        }
-
-        if (cmd == "rag clear") {
-            if (!rag_loaded_) {
-                add_system_message("RAG is not active. Nothing to clear.");
-                return;
-            }
-            rcli_rag_clear(engine_);
-            rag_loaded_ = false;
-            add_system_message("RAG cleared. Back to normal LLM mode.");
-            return;
-        }
-
-        if (cmd == "rag delete") {
-            rcli_rag_clear(engine_);
-            rag_loaded_ = false;
-            std::string idx_dir;
-            if (const char* home = getenv("HOME"))
-                idx_dir = std::string(home) + "/Library/RCLI/index";
-            if (!idx_dir.empty()) {
-                std::string rm_cmd = "rm -rf '" + idx_dir + "'";
-                system(rm_cmd.c_str());
-                add_system_message("RAG cleared and on-disk index deleted.");
-            } else {
-                add_system_message("RAG cleared (could not determine index path for deletion).");
-            }
-            return;
-        }
-
-        if (cmd.substr(0, 11) == "rag ingest " || cmd == "rag ingest") {
-            std::string docs_dir;
-            if (cmd.size() > 11) docs_dir = cmd.substr(11);
-            while (!docs_dir.empty() && docs_dir.back() == ' ') docs_dir.pop_back();
-            while (!docs_dir.empty() && docs_dir.front() == ' ') docs_dir.erase(docs_dir.begin());
-
-            if (docs_dir.empty()) {
-                add_system_message("Usage: rag ingest <directory>");
-                add_system_message("Example: rag ingest ~/Documents/notes");
-                return;
-            }
-
-            // Expand ~ to HOME
-            if (!docs_dir.empty() && docs_dir[0] == '~') {
-                if (const char* home = getenv("HOME"))
-                    docs_dir = std::string(home) + docs_dir.substr(1);
-            }
-
-            add_system_message("Indexing documents from: " + docs_dir + " ...");
-            std::string dir_copy = docs_dir;
-            std::thread([this, dir_copy]() {
-                int rc = rcli_rag_ingest(engine_, dir_copy.c_str());
-                if (rc == 0) {
-                    rag_loaded_ = true;
-                    add_system_message("RAG active! Your documents are indexed. Ask me anything about them.");
-                } else {
-                    add_system_message("Indexing failed. Check the path and try again.");
-                }
-                screen_->Post(Event::Custom);
-            }).detach();
-            return;
-        }
-
-        if (cmd.substr(0, 10) == "rag query " && cmd.size() > 10) {
-            std::string query = cmd.substr(10);
-            if (!rag_loaded_) {
-                add_system_message("RAG not loaded. Use 'rag ingest <dir>' first.");
-                return;
-            }
-
-            voice_state_ = VoiceState::THINKING;
-            std::string query_copy = query;
-            std::thread([this, query_copy]() {
-                auto t_start = std::chrono::steady_clock::now();
-                const char* response = rcli_rag_query(engine_, query_copy.c_str());
-                if (response && response[0]) {
-                    std::string perf = format_llm_perf(true);
-                    add_response(response, perf);
-                    if (!args_.no_speak) {
-                        auto t_audio = std::chrono::steady_clock::now();
-                        double ttfa = std::chrono::duration<double, std::milli>(t_audio - t_start).count();
-                        last_ttfa_ms_.store(ttfa, std::memory_order_relaxed);
-                        voice_state_ = VoiceState::SPEAKING;
-                        screen_->Post(Event::Custom);
-                        rcli_speak(engine_, response);
-                        wait_for_speech();
-                    }
-                } else {
-                    add_response("(no results found)", "");
-                }
-                voice_state_ = VoiceState::IDLE;
-                screen_->Post(Event::Custom);
-            }).detach();
-            return;
-        }
-
-        // Auto-detect drag-dropped or typed file/folder path → auto-ingest for RAG
         // Use original `input` here, not `cmd` (which has leading / stripped for commands)
         {
             std::string resolved = input;
@@ -2589,64 +2229,21 @@ private:
                     return;
                 }
 
-                // Non-image path → RAG ingest
-                add_system_message("Detected path: " + resolved);
-                add_system_message("Indexing for RAG... this may take a moment.");
-                std::string path_copy = resolved;
-                std::thread([this, path_copy]() {
-                    int rc = rcli_rag_ingest(engine_, path_copy.c_str());
-                    if (rc == 0) {
-                        rag_loaded_ = true;
-                        add_system_message("RAG active! Your documents are indexed. Ask me anything about them.");
-                    } else {
-                        add_system_message("Indexing failed. Check the path and try again.");
-                    }
-                    screen_->Post(Event::Custom);
-                }).detach();
                 return;
             }
         }
 
-        // Run LLM (or RAG+LLM) in background thread to keep UI responsive
+        // Run LLM in background thread to keep UI responsive
         voice_state_ = VoiceState::THINKING;
         std::string input_copy = input;
         std::thread([this, input_copy]() {
             fprintf(stderr, "[TRACE] [tui-thread] START input='%.40s'\n", input_copy.c_str());
 
-            if (rag_loaded_) {
-                // RAG path: non-streaming LLM, then stream TTS for accurate TTFA
-                const char* response = rcli_rag_query(engine_, input_copy.c_str());
-                if (response && response[0]) {
-                    std::string perf = format_llm_perf(true);
-                    int pt = 0, cs = 0;
-                    rcli_get_context_info(engine_, &pt, &cs);
-                    if (pt > 0) ctx_prompt_tokens_.store(pt, std::memory_order_relaxed);
-                    if (cs > 0) ctx_size_.store(cs, std::memory_order_relaxed);
-                    add_response(response, perf);
-                    check_context_full();
-                    screen_->Post(Event::Custom);
-
-                    if (!args_.no_speak) {
-                        voice_state_ = VoiceState::SPEAKING;
-                        screen_->Post(Event::Custom);
-                        auto rag_tts_cb = [](const char* event, const char* data, void* ud) {
-                            auto* app = static_cast<TuiApp*>(ud);
-                            std::string ev(event);
-                            if (ev == "first_audio") {
-                                app->last_ttfa_ms_.store(std::stod(data), std::memory_order_relaxed);
-                            }
-                        };
-                        rcli_speak_streaming(engine_, response, rag_tts_cb, this);
-                    }
-                } else {
-                    add_response("(no response)", "");
-                    screen_->Post(Event::Custom);
-                }
-            } else if (args_.no_speak) {
+            if (args_.no_speak) {
                 // No-speak mode: non-streaming LLM, no TTS
                 const char* response = rcli_process_command(engine_, input_copy.c_str());
                 if (response && response[0]) {
-                    std::string perf = format_llm_perf(false);
+                    std::string perf = format_llm_perf();
                     int pt = 0, cs = 0;
                     rcli_get_context_info(engine_, &pt, &cs);
                     if (pt > 0) ctx_prompt_tokens_.store(pt, std::memory_order_relaxed);
@@ -2669,7 +2266,7 @@ private:
                         app->voice_state_ = VoiceState::SPEAKING;
                         app->screen_->Post(Event::Custom);
                     } else if (ev == "response") {
-                        std::string perf = app->format_llm_perf(false);
+                        std::string perf = app->format_llm_perf();
                         int pt = 0, cs = 0;
                         rcli_get_context_info(app->engine_, &pt, &cs);
                         if (pt > 0) app->ctx_prompt_tokens_.store(pt, std::memory_order_relaxed);
@@ -2784,7 +2381,6 @@ private:
     std::atomic<float> audio_level_{0.0f};
     std::atomic<float> peak_rms_{0.0f};
     std::atomic<int> anim_tick_{0};
-    std::atomic<bool> rag_loaded_{false};
     // Checked with relaxed ordering inside the trace callback hot path — when
     // disabled, the callback returns immediately with no allocation or locking,
     // so leaving the callback always registered has effectively zero overhead.
@@ -2865,15 +2461,6 @@ private:
     ftxui::Color personality_msg_color_;
 
 
-    // RAG panel state
-    struct RagOption { std::string name, action; };
-    bool rag_mode_ = false;
-    int rag_panel_cursor_ = 0;
-    std::vector<RagOption> rag_panel_options_;
-    std::string rag_panel_message_;
-    ftxui::Color rag_panel_msg_color_ = theme_.warning;
-    bool rag_input_active_ = false;
-    std::string rag_input_path_;
 };
 
 } // namespace rcli_tui

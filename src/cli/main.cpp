@@ -119,16 +119,6 @@ static int cmd_interactive(const Args& args) {
         return 1;
     }
 
-    bool rag_loaded = false;
-    if (!args.rag_index.empty()) {
-        if (rcli_rag_load_index(g_engine, args.rag_index.c_str()) == 0) {
-            rag_loaded = true;
-        } else {
-            fprintf(stderr, "\n  %s%sWarning: Could not load RAG index at %s%s\n",
-                    color::bold, color::yellow, args.rag_index.c_str(), color::reset);
-        }
-    }
-
     fprintf(stderr, "%s%sdone!%s\n", color::bold, color::green, color::reset);
 
     const char* stt_name = rcli_get_stt_model(g_engine);
@@ -142,19 +132,15 @@ static int cmd_interactive(const Args& args) {
             color::dim, stt_name, color::reset,
             color::dim, color::reset,
             color::dim, color::reset);
-    if (rag_loaded)
-        fprintf(stderr, "  %s·%s  %s%sRAG active%s", color::dim, color::reset, color::bold, color::green, color::reset);
     fprintf(stderr, "\n");
 
-    fprintf(stderr, "  %s%s \xc2\xb7 %s \xc2\xb7 %s \xc2\xb7 Apple Silicon%s\n",
+    fprintf(stderr, "  %s%s \xc2\xb7 %s \xc2\xb7 Apple Silicon%s\n",
             color::dim, llm_name, tts_name_live,
-            args.rag_index.empty() ? "RAG off" : "RAG on",
             color::reset);
 
     // Launch full-screen TUI dashboard
     {
         rcli_tui::TuiApp tui(g_engine, args);
-        tui.set_rag_loaded(rag_loaded);
         tui.run();
     }
 
@@ -411,18 +397,7 @@ static int cmd_ask(const Args& args) {
         return 1;
     }
 
-    if (!args.rag_index.empty()) {
-        if (rcli_rag_load_index(g_engine, args.rag_index.c_str()) != 0) {
-            fprintf(stderr, "%s%sWarning: Could not load RAG index%s\n", color::bold, color::yellow, color::reset);
-        }
-    }
-
-    const char* response = nullptr;
-    if (!args.rag_index.empty()) {
-        response = rcli_rag_query(g_engine, args.arg1.c_str());
-    } else {
-        response = rcli_process_command(g_engine, args.arg1.c_str());
-    }
+    const char* response = rcli_process_command(g_engine, args.arg1.c_str());
     if (response && response[0]) {
         fprintf(stdout, "%s\n", response);
         if (!args.no_speak) {
@@ -655,96 +630,6 @@ static int cmd_screen(const Args& args) {
 
     rcli_destroy(g_engine);
     return 0;
-}
-
-// =============================================================================
-// RAG subcommands
-// =============================================================================
-
-static int cmd_rag(const Args& args) {
-    if (args.help || args.arg1.empty()) {
-        print_help_rag();
-        return args.help ? 0 : 1;
-    }
-
-    if (args.arg1 == "status") {
-        std::string index_dir;
-        if (const char* home = getenv("HOME"))
-            index_dir = std::string(home) + "/Library/RCLI/index";
-        struct stat st;
-        if (stat(index_dir.c_str(), &st) == 0) {
-            fprintf(stdout, "\n  %s%sRAG Index:%s %s\n", color::bold, color::green, color::reset, index_dir.c_str());
-            fprintf(stdout, "  Status: indexed\n\n");
-        } else {
-            fprintf(stdout, "\n  %s%sNo RAG index found.%s\n", color::bold, color::yellow, color::reset);
-            fprintf(stdout, "  Run: rcli rag ingest <directory>\n\n");
-        }
-        return 0;
-    }
-
-    if (!models_exist(args.models_dir)) { print_missing_models(args.models_dir); return 1; }
-
-    g_engine = rcli_create(nullptr);
-    if (!g_engine) return 1;
-
-    fprintf(stderr, "%sInitializing engine...%s\n", color::dim, color::reset);
-    if (rcli_init(g_engine, args.models_dir.c_str(), args.gpu_layers) != 0) {
-        rcli_destroy(g_engine);
-        return 1;
-    }
-
-    if (args.arg1 == "ingest") {
-        if (args.arg2.empty()) {
-            fprintf(stderr, "\n  Usage: rcli rag ingest <directory>\n\n");
-            rcli_destroy(g_engine);
-            return 1;
-        }
-        if (!ensure_embedding_model(args.models_dir)) {
-            rcli_destroy(g_engine);
-            return 1;
-        }
-        fprintf(stderr, "\n%s%s  RAG Ingest%s\n", color::bold, color::orange, color::reset);
-        fprintf(stderr, "  Indexing documents from: %s\n\n", args.arg2.c_str());
-        int rc = rcli_rag_ingest(g_engine, args.arg2.c_str());
-        if (rc == 0) {
-            fprintf(stderr, "\n  %s%sIndexing complete!%s\n\n", color::bold, color::green, color::reset);
-            fprintf(stderr, "  Query your docs:\n");
-            fprintf(stderr, "    rcli rag query \"your question here\"\n");
-            fprintf(stderr, "    rcli ask --rag ~/Library/RCLI/index \"your question\"\n\n");
-        } else {
-            fprintf(stderr, "\n  %s%sIndexing failed.%s\n\n", color::bold, color::red, color::reset);
-        }
-        rcli_destroy(g_engine);
-        return rc;
-    }
-
-    if (args.arg1 == "query") {
-        if (args.arg2.empty()) {
-            fprintf(stderr, "\n  Usage: rcli rag query \"your question\"\n\n");
-            rcli_destroy(g_engine);
-            return 1;
-        }
-        std::string index_dir;
-        if (!args.rag_index.empty()) index_dir = args.rag_index;
-        else if (const char* home = getenv("HOME"))
-            index_dir = std::string(home) + "/Library/RCLI/index";
-        if (rcli_rag_load_index(g_engine, index_dir.c_str()) != 0) {
-            fprintf(stderr, "  %s%sCould not load RAG index at %s%s\n",
-                    color::bold, color::red, index_dir.c_str(), color::reset);
-            fprintf(stderr, "  Run: rcli rag ingest <directory>\n\n");
-            rcli_destroy(g_engine);
-            return 1;
-        }
-        const char* result = rcli_rag_query(g_engine, args.arg2.c_str());
-        if (result && result[0]) fprintf(stdout, "%s\n", result);
-        rcli_destroy(g_engine);
-        return 0;
-    }
-
-    fprintf(stderr, "%sUnknown rag subcommand: %s%s\n", color::red, args.arg1.c_str(), color::reset);
-    print_help_rag();
-    rcli_destroy(g_engine);
-    return 1;
 }
 
 // =============================================================================
@@ -1161,7 +1046,6 @@ int main(int argc, char** argv) {
     if (args.command == "mic-test")    return cmd_mic_test(args);
     if (args.command == "actions")     return cmd_actions(args);
     if (args.command == "action")      return cmd_action(args);
-    if (args.command == "rag")         return cmd_rag(args);
     if (args.command == "vlm")         return cmd_vlm(args);
     if (args.command == "camera")      return cmd_camera(args);
     if (args.command == "screen")      return cmd_screen(args);

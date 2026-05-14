@@ -7,8 +7,8 @@
 
 inline void print_usage(const char* argv0) {
     fprintf(stderr,
-        "\n%s%s  RCLI%s  —  On-Device Voice AI + RAG for macOS\n\n"
-        "  Speak commands, execute actions, query your docs — 100%% local.\n\n"
+        "\n%s%s  RCLI%s  —  On-Device Voice AI for macOS\n\n"
+        "  Speak commands, execute actions — 100%% local.\n\n"
         "%s  USAGE%s\n"
         "    %s <command> [options]\n\n"
         "%s  COMMANDS%s\n"
@@ -21,7 +21,6 @@ inline void print_usage(const char* argv0) {
         "    %saction%s <n> [json]  Execute a named action directly\n"
         "    %svlm%s <img> [prompt]  Analyze image with Vision Language Model\n"
         "    %sscreen%s [prompt]    Capture screenshot & analyze with VLM\n"
-        "    %srag%s <sub>          RAG: ingest docs, query, status\n"
         "    %ssetup%s              Download AI models (~1GB)\n"
         "    %smodels%s             Manage all AI models (LLM, STT, TTS)\n"
         "    %smodels llm|stt|tts%s Jump to a specific modality\n"
@@ -34,7 +33,6 @@ inline void print_usage(const char* argv0) {
         "    %sinfo%s               Show engine info\n\n"
         "%s  OPTIONS%s\n"
         "    --models <dir>      Models directory (default: ~/Library/RCLI/models)\n"
-        "    --rag <index>       Load RAG index for document-grounded answers\n"
         "    --gpu-layers <n>    GPU layers for LLM (default: 99 = all)\n"
         "    --ctx-size <n>      LLM context size (default: 4096)\n"
         "    --no-speak          Don't speak responses (text output only)\n"
@@ -57,8 +55,6 @@ inline void print_usage(const char* argv0) {
         color::bold, color::reset,
         argv0,
         color::bold, color::reset,
-        color::green, color::reset,
-        color::green, color::reset,
         color::green, color::reset,
         color::green, color::reset,
         color::green, color::reset,
@@ -136,8 +132,6 @@ inline void print_help_interactive() {
     fprintf(stderr, "  %svoices%s                show active TTS voice\n", color::bold, color::reset);
     fprintf(stderr, "  %sstt%s                   show active STT model\n", color::bold, color::reset);
     fprintf(stderr, "  %sdo <action> [text]%s    execute action directly (no JSON needed)\n", color::bold, color::reset);
-    fprintf(stderr, "  %srag status%s            show indexed documents\n", color::bold, color::reset);
-    fprintf(stderr, "  %srag ingest <path>%s     index docs for Q&A\n", color::bold, color::reset);
     fprintf(stderr, "  %scamera%s                capture photo from webcam & analyze\n", color::bold, color::reset);
     fprintf(stderr, "  %sscreen%s                capture screenshot & analyze\n", color::bold, color::reset);
     fprintf(stderr, "  %squit%s                  exit\n\n", color::bold, color::reset);
@@ -148,29 +142,6 @@ inline void print_help_interactive() {
     fprintf(stderr, "  %s%s  Try:%s\n", color::bold, color::orange, color::reset);
     fprintf(stderr, "  %s\"Open Safari\"  \"What's on my calendar?\"  \"Set volume to 50\"%s\n\n",
             color::dim, color::reset);
-}
-
-inline void print_help_rag() {
-    fprintf(stderr,
-        "\n%s%s  rcli rag%s <subcommand>  —  Retrieval-Augmented Generation\n\n"
-        "  Index your documents for voice Q&A powered by local AI.\n\n"
-        "%s  SUBCOMMANDS%s\n"
-        "    rcli rag ingest <dir>    Index documents from a directory\n"
-        "    rcli rag query <text>    Query your indexed documents\n"
-        "    rcli rag status          Show index info\n\n"
-        "%s  OPTIONS%s\n"
-        "    --models <dir>     Models directory\n"
-        "    --gpu-layers <n>   GPU layers (default: 99)\n\n"
-        "%s  EXAMPLES%s\n"
-        "    rcli rag ingest ~/Documents/notes\n"
-        "    rcli rag query \"What were the key decisions from the meeting?\"\n\n"
-        "  Once indexed, use --rag with interactive/ask:\n"
-        "    rcli --rag ~/Library/RCLI/index\n"
-        "    rcli ask --rag ~/Library/RCLI/index \"summarize the project plan\"\n\n",
-        color::bold, color::orange, color::reset,
-        color::bold, color::reset,
-        color::bold, color::reset,
-        color::bold, color::reset);
 }
 
 inline void print_banner(const Args& /*args*/) {
@@ -184,8 +155,8 @@ inline void print_banner(const Args& /*args*/) {
     };
 
     static const int art_visual_width = 28;
-    static const char* tagline = "On-device voice AI and RAG for macOS";
-    static const int tagline_len = 36;
+    static const char* tagline = "On-device voice AI for macOS";
+    static const int tagline_len = 32;
     static const char* powered = "Powered by RunAnywhere";
     static const int powered_len = 22;
 

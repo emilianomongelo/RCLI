@@ -8,12 +8,6 @@
 #include "core/constants.h"
 #include "core/personality.h"
 #include "core/log.h"
-#include "engines/embedding_engine.h"
-#include "rag/vector_index.h"
-#include "rag/bm25_index.h"
-#include "rag/hybrid_retriever.h"
-#include "rag/document_processor.h"
-#include "rag/index_builder.h"
 #include "pipeline/text_sanitizer.h"
 #include "pipeline/sentence_detector.h"
 #include "audio/screen_capture.h"
@@ -66,13 +60,6 @@ struct RCLIEngine {
     std::string llm_model_name = "Qwen3 0.6B";
     std::string tts_model_name = "Piper Lessac";
     std::string stt_model_name = "Whisper base.en";
-
-    // RAG subsystem
-    std::unique_ptr<EmbeddingEngine> rag_embedding;
-    std::unique_ptr<HybridRetriever> rag_retriever;
-    std::string rag_index_path;
-    bool rag_ready = false;
-    std::string last_rag_result;
 
     // TTS playback PID (for interruption via afplay)
     std::atomic<pid_t> tts_pid{0};
@@ -1485,7 +1472,7 @@ int rcli_speak(RCLIHandle handle, const char* text) {
 }
 
 // =============================================================================
-// Streaming TTS for pre-generated text (e.g. RAG responses)
+// Streaming TTS for pre-generated text
 // =============================================================================
 
 int rcli_speak_streaming(RCLIHandle handle, const char* text,
@@ -2418,234 +2405,6 @@ char* rcli_get_timings(RCLIHandle handle) {
              t.total_us / 1000.0);
 
     return strdup(buf);
-}
-
-// =============================================================================
-// RAG
-// =============================================================================
-
-int rcli_rag_ingest(RCLIHandle handle, const char* dir_path) {
-    if (!handle || !dir_path) return -1;
-    auto* engine = static_cast<RCLIEngine*>(handle);
-    if (!engine->initialized) return -1;
-
-    std::string index_path = engine->rag_index_path;
-    if (index_path.empty()) {
-        if (const char* home = getenv("HOME"))
-            index_path = std::string(home) + "/Library/RCLI/index";
-        else
-            index_path = "/tmp/rcli_index";
-    }
-
-    std::string embedding_model = engine->models_dir + "/snowflake-arctic-embed-s-q8_0.gguf";
-    LOG_DEBUG("RCLI", "RAG ingest: %s -> %s", dir_path, index_path.c_str());
-
-    EmbeddingConfig embed_cfg;
-    embed_cfg.model_path = embedding_model;
-    embed_cfg.n_gpu_layers = 99;
-    embed_cfg.n_threads = 2;
-    embed_cfg.n_batch = 512;
-    embed_cfg.embedding_dim = 384;
-
-    ProcessorConfig proc_cfg;
-    proc_cfg.max_chunk_tokens = 512;
-    proc_cfg.overlap_tokens = 50;
-
-    IndexBuilder builder;
-    IndexBuilder::BuildConfig build_cfg;
-    build_cfg.docs_path = dir_path;
-    build_cfg.output_path = index_path;
-    build_cfg.embed_config = embed_cfg;
-    build_cfg.proc_config = proc_cfg;
-    build_cfg.batch_size = 32;
-
-    bool ok = builder.build(build_cfg, [](int done, int total) {
-        int bar_width = 30;
-        float pct = total > 0 ? (float)done / total : 0.0f;
-        int filled = (int)(pct * bar_width);
-        fprintf(stderr, "\r  ");
-        for (int i = 0; i < bar_width; i++)
-            fprintf(stderr, "%s", i < filled ? "\xe2\x96\x88" : "\xc2\xb7");
-        fprintf(stderr, "  %d/%d chunks (%d%%)", done, total, (int)(pct * 100));
-        fflush(stderr);
-    });
-    fprintf(stderr, "\n");
-
-    if (!ok) {
-        LOG_ERROR("RCLI", "RAG ingest failed");
-        return -1;
-    }
-
-    engine->rag_index_path = index_path;
-    LOG_DEBUG("RCLI", "RAG ingest complete: %s", index_path.c_str());
-
-    // Load the index for querying
-    RAGConfig rag_cfg;
-    rag_cfg.index_path = index_path;
-    rag_cfg.embedding_model_path = embedding_model;
-
-    engine->rag_retriever = std::make_unique<HybridRetriever>();
-    if (!engine->rag_retriever->init(index_path, rag_cfg)) {
-        LOG_ERROR("RCLI", "Failed to load RAG index for querying");
-        engine->rag_retriever.reset();
-        return -1;
-    }
-
-    engine->rag_embedding = std::make_unique<EmbeddingEngine>();
-    if (!engine->rag_embedding->init(embed_cfg)) {
-        LOG_ERROR("RCLI", "Failed to init embedding engine");
-        engine->rag_embedding.reset();
-        engine->rag_retriever.reset();
-        return -1;
-    }
-
-    engine->rag_ready = true;
-    return 0;
-}
-
-int rcli_rag_load_index(RCLIHandle handle, const char* index_path) {
-    if (!handle || !index_path) return -1;
-    auto* engine = static_cast<RCLIEngine*>(handle);
-    if (!engine->initialized) return -1;
-
-    std::lock_guard<std::mutex> lock(engine->mutex);
-
-    std::string embedding_model = engine->models_dir + "/snowflake-arctic-embed-s-q8_0.gguf";
-    if (access(embedding_model.c_str(), F_OK) != 0) {
-        LOG_ERROR("RCLI", "Embedding model not found: %s  Run: rcli setup", embedding_model.c_str());
-        return -1;
-    }
-
-    EmbeddingConfig embed_cfg;
-    embed_cfg.model_path = embedding_model;
-    embed_cfg.n_gpu_layers = 99;
-    embed_cfg.n_threads = 2;
-    embed_cfg.n_batch = 512;
-    embed_cfg.embedding_dim = 384;
-
-    RAGConfig rag_cfg;
-    rag_cfg.index_path = index_path;
-    rag_cfg.embedding_model_path = embedding_model;
-
-    engine->rag_retriever = std::make_unique<HybridRetriever>();
-    if (!engine->rag_retriever->init(std::string(index_path), rag_cfg)) {
-        LOG_ERROR("RCLI", "Failed to load RAG index at %s", index_path);
-        engine->rag_retriever.reset();
-        return -1;
-    }
-
-    engine->rag_embedding = std::make_unique<EmbeddingEngine>();
-    if (!engine->rag_embedding->init(embed_cfg)) {
-        LOG_ERROR("RCLI", "Failed to init embedding engine");
-        engine->rag_embedding.reset();
-        engine->rag_retriever.reset();
-        return -1;
-    }
-
-    engine->rag_index_path = index_path;
-    engine->rag_ready = true;
-    LOG_DEBUG("RCLI", "RAG index loaded: %s", index_path);
-    return 0;
-}
-
-const char* rcli_rag_query(RCLIHandle handle, const char* query) {
-    if (!handle || !query) return "";
-    auto* engine = static_cast<RCLIEngine*>(handle);
-    if (!engine->rag_ready || !engine->rag_retriever || !engine->rag_embedding) {
-        return "{\"error\": \"RAG not initialized. Run rcli_rag_ingest() first.\"}";
-    }
-
-    std::lock_guard<std::mutex> lock(engine->mutex);
-
-    auto query_embedding = engine->rag_embedding->embed(std::string(query));
-    if (query_embedding.empty()) {
-        return "{\"error\": \"Failed to embed query\"}";
-    }
-
-    auto results = engine->rag_retriever->retrieve(
-        std::string(query), query_embedding, 5);
-
-    if (results.empty()) {
-        engine->last_rag_result = "{\"results\": [], \"answer\": \"No relevant documents found.\"}";
-        return engine->last_rag_result.c_str();
-    }
-
-    // Build context from retrieved chunks
-    std::string context;
-    for (size_t i = 0; i < results.size(); i++) {
-        context += "[" + std::to_string(i + 1) + "] " + std::string(results[i].text) + "\n\n";
-    }
-
-    // Generate answer using LLM with retrieved context.
-    // The system prompt enforces speech-friendly output since responses are
-    // streamed to TTS — no bullets, numbered lists, markdown, or citations.
-    std::string rag_system = rastack::apply_personality(
-        "You are RCLI, a voice assistant that answers questions using provided documents. "
-        "Your response will be spoken aloud by a text-to-speech engine, so you MUST follow these rules:\n"
-        "- Answer in plain, natural conversational sentences only.\n"
-        "- NEVER use bullet points, numbered lists, markdown, or any formatting.\n"
-        "- NEVER include citations like [1], [2], or source references.\n"
-        "- NEVER use parentheses for asides or abbreviations.\n"
-        "- Do NOT use <think> tags or internal reasoning.\n"
-        "- Keep your answer concise — 2 to 4 sentences maximum.\n"
-        "- If the answer is not in the context, say so briefly.",
-        engine->personality_key);
-
-    std::string rag_prompt =
-        "Context:\n" + context + "\n"
-        "Question: " + std::string(query);
-
-    std::string answer;
-    if (engine->pipeline.using_metalrt()) {
-        auto& mrt = engine->pipeline.metalrt_llm();
-        std::string rag_full = mrt.profile().build_chat_prompt(rag_system, {}, rag_prompt);
-        answer = mrt.generate_raw(rag_full, nullptr);
-        engine->metalrt_kv_continuation_len = 0;
-    } else if (engine->pipeline.llm().is_initialized()) {
-        answer = engine->pipeline.llm().generate(
-            engine->pipeline.llm().build_chat_prompt(rag_system, {}, rag_prompt),
-            nullptr);
-    } else {
-        engine->last_rag_result = "Error: No LLM backend available.";
-        return engine->last_rag_result.c_str();
-    }
-
-    engine->last_rag_result = clean_llm_output(engine, answer);
-
-    // Retry once if output cleaned to empty (some models produce only think tokens)
-    if (engine->last_rag_result.empty()) {
-        std::string retry_prompt = "Context:\n" + context +
-            "\nQuestion: " + std::string(query) + "\nAnswer in plain spoken sentences:";
-        std::string retry;
-        if (engine->pipeline.using_metalrt()) {
-            retry = engine->pipeline.metalrt_llm().generate(retry_prompt, nullptr);
-        } else {
-            retry = engine->pipeline.llm().generate(
-                engine->pipeline.llm().build_chat_prompt(
-                    "Answer questions using the context provided. Respond in plain spoken sentences only. No lists or formatting.",
-                    {}, retry_prompt),
-                nullptr);
-        }
-        engine->last_rag_result = clean_llm_output(engine, retry);
-    }
-
-    // Restore MetalRT system prompt to the normal tool-aware one
-    if (engine->pipeline.using_metalrt()) {
-        engine->pipeline.recache_system_prompt();
-    }
-    return engine->last_rag_result.c_str();
-}
-
-void rcli_rag_clear(RCLIHandle handle) {
-    if (!handle) return;
-    auto* engine = static_cast<RCLIEngine*>(handle);
-    std::lock_guard<std::mutex> lock(engine->mutex);
-    engine->rag_retriever.reset();
-    engine->rag_embedding.reset();
-    engine->rag_index_path.clear();
-    engine->rag_ready = false;
-    engine->last_rag_result.clear();
-    LOG_DEBUG("RCLI", "RAG cleared");
 }
 
 // =============================================================================
